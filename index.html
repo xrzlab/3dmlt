@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>3D PvP Multiplayer Shooter</title>
+    <style>
+        * { box-sizing: border-box; user-select: none; }
+        body {
+            margin: 0; overflow: hidden;
+            background-color: #0d0f18;
+            font-family: 'Segoe UI', Roboto, sans-serif;
+        }
+
+        /* LOBBY MENU */
+        #menu-screen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(13, 15, 24, 0.95);
+            display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+            z-index: 30; color: #fff; text-align: center; padding: 20px;
+        }
+        h1 { font-size: 28px; color: #66fcf1; margin-bottom: 15px; text-shadow: 0 0 10px #66fcf1; }
+        input {
+            padding: 12px; font-size: 16px; border-radius: 10px;
+            border: 2px solid #66fcf1; background: #1a1c29; color: #fff;
+            text-align: center; width: 80%; max-width: 250px; margin-bottom: 10px;
+            outline: none;
+        }
+        .btn {
+            width: 80%; max-width: 250px; padding: 12px; margin: 5px;
+            font-size: 16px; font-weight: bold; color: #0d0f18;
+            background: #66fcf1; border: none; border-radius: 20px; cursor: pointer;
+        }
+        .btn-join { background: #45a29e; color: #fff; }
+        .btn:active { transform: scale(0.95); }
+
+        /* HUD UI */
+        #ui {
+            position: absolute; top: 15px; left: 15px;
+            color: #66fcf1; font-size: 14px; font-weight: bold;
+            pointer-events: none; z-index: 5;
+            text-shadow: 0 0 5px rgba(0,0,0,0.8);
+        }
+
+        /* CONTROLS */
+        #joystick-container {
+            position: absolute; bottom: 40px; left: 40px;
+            width: 100px; height: 100px;
+            background: rgba(255, 255, 255, 0.1);
+            border: 2px solid rgba(102, 252, 241, 0.4);
+            border-radius: 50%; touch-action: none; z-index: 10;
+        }
+        #joystick-knob {
+            position: absolute; top: 50%; left: 50%;
+            width: 40px; height: 40px;
+            background: #66fcf1; border-radius: 50%;
+            transform: translate(-50%, -50%); pointer-events: none;
+            box-shadow: 0 0 8px #66fcf1;
+        }
+
+        #shoot-btn {
+            position: absolute; bottom: 45px; right: 40px;
+            width: 75px; height: 75px;
+            background: rgba(255, 0, 85, 0.7);
+            border: 3px solid #ff0055; border-radius: 50%;
+            color: #fff; font-weight: bold; font-size: 16px;
+            display: flex; justify-content: center; align-items: center;
+            z-index: 10; touch-action: none;
+            box-shadow: 0 0 10px rgba(255,0,85,0.5);
+        }
+        #shoot-btn:active { background: #ff0055; transform: scale(0.92); }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+</head>
+<body>
+
+    <div id="menu-screen">
+        <h1>PvP MULTIPLAYER 3D</h1>
+        <p id="status-text" style="color: #aaa; font-size: 12px;">Menghubungkan ke Server Signaling...</p>
+        
+        <button class="btn" onclick="createRoom()">HOST (BUAT ROOM)</button>
+        <p style="margin: 10px 0; color: #66fcf1;">— ATAU —</p>
+        <input type="text" id="room-input" placeholder="Masukkan ID Room">
+        <button class="btn btn-join" onclick="joinRoom()">JOIN ROOM</button>
+    </div>
+
+    <div id="ui">
+        ID KAMU: <span id="my-id">-</span><br>
+        STATUS: <span id="conn-status" style="color: #ff0055;">Terputus</span><br><br>
+        DARAH KAMU: <span id="health-text" style="color:#a6e3a1">100 HP</span><br>
+        SKOR KAMU: <span id="my-score">0</span> | SKOR MUSUH: <span id="enemy-score">0</span>
+    </div>
+
+    <div id="joystick-container">
+        <div id="joystick-knob"></div>
+    </div>
+    <div id="shoot-btn" onclick="shoot()">TEMBAK</div>
+
+    <script>
+        let scene, camera, renderer;
+        let myPlayer, otherPlayer;
+        let moveX = 0, moveZ = 0;
+        let lastMoveX = 0, lastMoveZ = 1;
+        let peer, conn;
+        let myId = '';
+        let isConnected = false;
+
+        // Stat Game
+        let myHealth = 100;
+        let myScore = 0, enemyScore = 0;
+        let myBullets = [], enemyBullets = [];
+
+        const joyContainer = document.getElementById('joystick-container');
+        const joyKnob = document.getElementById('joystick-knob');
+
+        function initNetwork() {
+            // ID unik acak 4 digit
+            myId = 'game-' + Math.floor(1000 + Math.random() * 9000);
+            peer = new Peer(myId);
+
+            peer.on('open', (id) => {
+                document.getElementById('my-id').innerText = id;
+                document.getElementById('status-text').innerText = 'Siap! ID Kode Kamu: ' + id;
+            });
+
+            peer.on('connection', (c) => {
+                conn = c;
+                setupConnection();
+            });
+
+            peer.on('error', (err) => {
+                document.getElementById('status-text').innerText = 'Error Koneksi: ' + err.type;
+            });
+        }
+
+        function createRoom() {
+            document.getElementById('menu-screen').style.display = 'none';
+            document.getElementById('conn-status').innerText = 'Menunggu Musuh...';
+            document.getElementById('conn-status').style.color = '#f9e2af';
+            init3D();
+        }
+
+        function joinRoom() {
+            const targetId = document.getElementById('room-input').value.trim();
+            if (!targetId) return alert('Masukkan ID Room temanmu!');
+
+            conn = peer.connect(targetId);
+            setupConnection();
+
+            document.getElementById('menu-screen').style.display = 'none';
+            init3D();
+        }
+
+        function setupConnection() {
+            conn.on('open', () => {
+                isConnected = true;
+                document.getElementById('conn-status').innerText = 'TERHUBUNG (SIAP TARUNG)';
+                document.getElementById('conn-status').style.color = '#a6e3a1';
+            });
+
+            conn.on('data', (data) => {
+                if (data.type === 'POS' && otherPlayer) {
+                    otherPlayer.position.x = data.x;
+                    otherPlayer.position.z = data.z;
+                    otherPlayer.rotation.y = data.rotY;
+                } else if (data.type === 'SHOOT') {
+                    spawnEnemyBullet(data.x, data.z, data.dirX, data.dirZ);
+                } else if (data.type === 'SCORE') {
+                    myScore = data.enemyScore;
+                    enemyScore = data.myScore;
+                    document.getElementById('my-score').innerText = myScore;
+                    document.getElementById('enemy-score').innerText = enemyScore;
+                }
+            });
+
+            conn.on('close', () => {
+                isConnected = false;
+                document.getElementById('conn-status').innerText = 'Musuh Terputus';
+                document.getElementById('conn-status').style.color = '#ff0055';
+            });
+        }
+
+        function init3D() {
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x0d0f18, 0.015);
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            document.body.appendChild(renderer.domElement);
+
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
+            scene.add(ambientLight);
+
+            const dirLight = new THREE.DirectionalLight(0x66fcf1, 0.8);
+            dirLight.position.set(20, 40, 20);
+            scene.add(dirLight);
+
+            const gridHelper = new THREE.GridHelper(200, 80, 0x66fcf1, 0x222244);
+            scene.add(gridHelper);
+
+            // Player Kamu (Hijau Neon)
+            myPlayer = createHumanoid(0x66fcf1);
+            myPlayer.position.set(0, 0, 0);
+            scene.add(myPlayer);
+
+            // Player Musuh (Merah Neon)
+            otherPlayer = createHumanoid(0xff0055);
+            otherPlayer.position.set(5, 0, 5);
+            scene.add(otherPlayer);
+
+            setupJoystick();
+            window.addEventListener('resize', onWindowResize);
+
+            animate();
+        }
+
+        function createHumanoid(colorHex) {
+            const group = new THREE.Group();
+            const mat = new THREE.MeshPhongMaterial({ color: colorHex });
+
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), mat);
+            head.position.y = 1.6; group.add(head);
+
+            const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.7, 0.3), mat);
+            body.position.y = 1.0; group.add(body);
+
+            const armGeo = new THREE.BoxGeometry(0.18, 0.6, 0.18);
+            const leftArm = new THREE.Mesh(armGeo, mat); leftArm.position.set(-0.45, 1.0, 0); group.add(leftArm);
+            const rightArm = new THREE.Mesh(armGeo, mat); rightArm.position.set(0.45, 1.0, 0); group.add(rightArm);
+
+            const legGeo = new THREE.BoxGeometry(0.22, 0.6, 0.22);
+            const leftLeg = new THREE.Mesh(legGeo, mat); leftLeg.position.set(-0.18, 0.3, 0); group.add(leftLeg);
+            const rightLeg = new THREE.Mesh(legGeo, mat); rightLeg.position.set(0.18, 0.3, 0); group.add(rightLeg);
+
+            return group;
+        }
+
+        function shoot() {
+            let dirX = (Math.abs(moveX) > 0.1) ? moveX : lastMoveX;
+            let dirZ = (Math.abs(moveZ) > 0.1) ? moveZ : lastMoveZ;
+
+            const length = Math.hypot(dirX, dirZ);
+            dirX /= length;
+            dirZ /= length;
+
+            const bulletGeo = new THREE.SphereGeometry(0.25, 8, 8);
+            const bulletMat = new THREE.MeshBasicMaterial({ color: 0x66fcf1 });
+            const bullet = new THREE.Mesh(bulletGeo, bulletMat);
+
+            const spawnX = myPlayer.position.x + dirX * 0.8;
+            const spawnZ = myPlayer.position.z + dirZ * 0.8;
+
+            bullet.position.set(spawnX, 1.0, spawnZ);
+            bullet.userData = { dirX: dirX, dirZ: dirZ, life: 70 };
+            scene.add(bullet);
+            myBullets.push(bullet);
+
+            if (isConnected && conn) {
+                conn.send({
+                    type: 'SHOOT',
+                    x: spawnX, z: spawnZ,
+                    dirX: dirX, dirZ: dirZ
+                });
+            }
+        }
+
+        function spawnEnemyBullet(x, z, dirX, dirZ) {
+            const bulletGeo = new THREE.SphereGeometry(0.25, 8, 8);
+            const bulletMat = new THREE.MeshBasicMaterial({ color: 0xff0055 });
+            const bullet = new THREE.Mesh(bulletGeo, bulletMat);
+
+            bullet.position.set(x, 1.0, z);
+            bullet.userData = { dirX: dirX, dirZ: dirZ, life: 70 };
+            scene.add(bullet);
+            enemyBullets.push(bullet);
+        }
+
+        function setupJoystick() {
+            let activeTouchId = null;
+
+            joyContainer.addEventListener('touchstart', (e) => {
+                activeTouchId = e.changedTouches[0].identifier;
+                updateJoystick(e.changedTouches[0]);
+            });
+
+            window.addEventListener('touchmove', (e) => {
+                if (activeTouchId === null) return;
+                for (let touch of e.changedTouches) {
+                    if (touch.identifier === activeTouchId) {
+                        updateJoystick(touch); break;
+                    }
+                }
+            });
+
+            const resetJoy = (e) => {
+                if (activeTouchId === null) return;
+                for (let touch of e.changedTouches) {
+                    if (touch.identifier === activeTouchId) {
+                        joyKnob.style.transform = `translate(-50%, -50%)`;
+                        moveX = 0; moveZ = 0;
+                        activeTouchId = null; break;
+                    }
+                }
+            };
+
+            window.addEventListener('touchend', resetJoy);
+            window.addEventListener('touchcancel', resetJoy);
+        }
+
+        function updateJoystick(touch) {
+            const rect = joyContainer.getBoundingClientRect();
+            const centerX = rect.left + rect.width / 2;
+            const centerY = rect.top + rect.height / 2;
+
+            let dx = touch.clientX - centerX;
+            let dy = touch.clientY - centerY;
+
+            const maxRadius = 40;
+            const distance = Math.hypot(dx, dy);
+
+            if (distance > maxRadius) {
+                dx = (dx / distance) * maxRadius;
+                dy = (dy / distance) * maxRadius;
+            }
+
+            joyKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+            moveX = dx / maxRadius;
+            moveZ = dy / maxRadius;
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Pergerakan Player
+            const playerSpeed = 0.18;
+            if (Math.abs(moveX) > 0.1 || Math.abs(moveZ) > 0.1) {
+                myPlayer.position.x += moveX * playerSpeed;
+                myPlayer.position.z += moveZ * playerSpeed;
+
+                lastMoveX = moveX;
+                lastMoveZ = moveZ;
+                myPlayer.rotation.y = Math.atan2(moveX, moveZ);
+
+                // Kirim koordinat posisi ke musuh
+                if (isConnected && conn) {
+                    conn.send({
+                        type: 'POS',
+                        x: myPlayer.position.x,
+                        z: myPlayer.position.z,
+                        rotY: myPlayer.rotation.y
+                    });
+                }
+            }
+
+            // Update Peluru Kita
+            for (let b = myBullets.length - 1; b >= 0; b--) {
+                const bullet = myBullets[b];
+                bullet.position.x += bullet.userData.dirX * 0.9;
+                bullet.position.z += bullet.userData.dirZ * 0.9;
+                bullet.userData.life--;
+
+                if (bullet.userData.life <= 0) {
+                    scene.remove(bullet);
+                    myBullets.splice(b, 1);
+                }
+            }
+
+            // Update Peluru Musuh & Hitbox
+            for (let b = enemyBullets.length - 1; b >= 0; b--) {
+                const bullet = enemyBullets[b];
+                bullet.position.x += bullet.userData.dirX * 0.9;
+                bullet.position.z += bullet.userData.dirZ * 0.9;
+                bullet.userData.life--;
+
+                const distToMe = Math.hypot(bullet.position.x - myPlayer.position.x, bullet.position.z - myPlayer.position.z);
+                
+                // Jika Kena Tembakan Musuh
+                if (distToMe < 1.1) {
+                    myHealth -= 20;
+                    document.getElementById('health-text').innerText = myHealth + ' HP';
+
+                    if (myHealth <= 0) {
+                        alert('KAMU TUMBANG! RESPAWN...');
+                        myHealth = 100;
+                        document.getElementById('health-text').innerText = '100 HP';
+                        
+                        enemyScore++;
+                        document.getElementById('enemy-score').innerText = enemyScore;
+
+                        // Pindah lokasi respawn
+                        myPlayer.position.set((Math.random() - 0.5) * 20, 0, (Math.random() - 0.5) * 20);
+
+                        // Sync skor ke musuh
+                        if (isConnected && conn) {
+                            conn.send({
+                                type: 'SCORE',
+                                myScore: myScore,
+                                enemyScore: enemyScore
+                            });
+                        }
+                    }
+
+                    scene.remove(bullet);
+                    enemyBullets.splice(b, 1);
+                    continue;
+                }
+
+                if (bullet.userData.life <= 0) {
+                    scene.remove(bullet);
+                    enemyBullets.splice(b, 1);
+                }
+            }
+
+            // Kamera Mengikuti Player
+            camera.position.set(myPlayer.position.x, myPlayer.position.y + 14, myPlayer.position.z + 16);
+            camera.lookAt(myPlayer.position.x, myPlayer.position.y + 1, myPlayer.position.z);
+
+            renderer.render(scene, camera);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        window.onload = initNetwork;
+    </script>
+</body>
+</html>
